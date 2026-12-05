@@ -18,6 +18,10 @@ A desktop app (and a small terminal menu) for [warframe.market](https://warframe
 **Prime items**
 - Filterable list of all Prime items; double-click one to open its orders.
 
+**Relics**
+- Type a Prime component to see every relic that drops it, with the rarity and the drop chance at Intact and Radiant. Click a column to sort.
+- warframe.market has no relic data, so this tab uses the community copy of Warframe's drop tables (`drops.warframestat.us`). It is downloaded once and cached for 24 hours.
+
 **My orders** (needs a warframe.market account)
 - Your sell orders are listed as soon as you sign in; filter them with the search box.
 - **Calculate prices** reads the market and proposes a new price for each order, without changing anything.
@@ -98,6 +102,7 @@ wfm/
   client.py         HTTP client: rate limit, timeouts, retries
   catalog.py        item list and price statistics, cached
   market.py         public order books and rankings
+  relics.py         relic drop tables (third-party data), cached
   auth.py           sign-in and Credential Manager storage
   repricer.py       pricing rules, previews, order changes
 tests/              offline tests (no network needed)
@@ -110,7 +115,7 @@ legacy/, test.py    old experiments
 
 - Requests are limited to just under 3 per second.
 - Failed reads and updates are retried a few times. Creating an order is never retried automatically, to avoid duplicates; if it fails, the app reloads your list so you can see what really exists.
-- The item list is cached for 24 hours in `.cache/` (ignored by git).
+- The item list and the relic drop tables are cached for 24 hours in `.cache/` (ignored by git). Relic data comes from `drops.warframestat.us`, not from warframe.market.
 
 ## Tests
 

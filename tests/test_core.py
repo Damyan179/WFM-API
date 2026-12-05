@@ -153,12 +153,12 @@ class Core(unittest.TestCase):
         repricer.set_quantity("tok", "696be7ee6a51e1b3b0c3575d", 2)
         self.assertEqual(self.fake.patches[-1][0], "696be7ee6a51e1b3b0c3575d")
 
-    def test_unchanged_price_is_not_patched(self):
+    def test_unchanged_price_is_still_resent(self):
         self.fake.mine = [dict(order("m1", 26), itemId="b")]
         self.fake.books["rhino_prime_systems"] = [order(str(i), p) for i, p in enumerate([24, 25, 26, 27])]
         plan = repricer.build_plan("tok")
-        self.assertFalse(plan[0].changed)
-        self.assertEqual(repricer.apply_plan("tok", plan), 0); self.assertEqual(self.fake.patches, [])
+        self.assertEqual(plan[0].proposed, 26)
+        self.assertEqual(repricer.apply_plan("tok", plan), 1); self.assertEqual(len(self.fake.patches), 1)
 
     def test_suggest_price_and_create(self):
         f = self.fake
