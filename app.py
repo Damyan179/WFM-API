@@ -2,6 +2,7 @@
 
 Run:  python app.py        (needs: pip install PySide6)
 """
+import html
 import sys
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
@@ -13,7 +14,7 @@ from PySide6.QtWidgets import (
     QMenu, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from wfm import auth, catalog, client, market, repricer
+from wfm import auth, catalog, client, market, relics, repricer
 
 ACCENT = "#4fa3d1"
 GOOD = QColor("#6fcf97")
@@ -313,6 +314,121 @@ class PrimeTab(QWidget):
         self.list.clear()
         self.list.addItems(shown)
         self.count.setText(f"{len(shown)} of {len(self.names)} Prime items. Double-click one to open its orders.")
+
+
+RARITY_COLOR = {"Common": MUTED, "Uncommon": QColor("#6aa9e0"), "Rare": WARN}
+
+
+class RelicsTab(QWidget):
+    """Which relics drop a Prime component, with the drop chance at Intact and Radiant."""
+
+    COLUMNS = ["Relic", "Era", "Rarity", "Intact chance %", "Radiant chance %"]
+
+    def __init__(self, window):
+        super().__init__()
+        self.window = window
+        self.components = {}                      # lower-case name -> catalogue item
+
+        self.item_box = QComboBox()
+        self.item_box.setEditable(True)
+        self.item_box.setInsertPolicy(QComboBox.NoInsert)
+        self.item_box.setMinimumWidth(360)
+        self.item_box.lineEdit().setPlaceholderText("Type a Prime component, e.g. rhino prime sys")
+        self.item_box.lineEdit().returnPressed.connect(self.search)
+        self.item_box.activated.connect(lambda _: self.search())
+        self.button = QPushButton("Find relics")
+        self.button.clicked.connect(self.search)
+        top = QHBoxLayout()
+        top.addWidget(self.item_box, 1)
+        top.addWidget(self.button)
+
+        self.summary = QLabel("Pick a Prime component to see which relics drop it.")
+        self.summary.setObjectName("summary")
+        self.summary.setTextFormat(Qt.RichText)
+        self.table = make_table(self.COLUMNS)
+        self.table.setSortingEnabled(True)
+        hint = QLabel("Relic data comes from the community copy of Warframe's official drop tables "
+                      "(drops.warframestat.us), not from warframe.market. It is downloaded once and kept for 24 hours.")
+        hint.setObjectName("hint")
+        hint.setWordWrap(True)
+
+        layout = QVBoxLayout(self)
+        layout.addLayout(top)
+        layout.addWidget(self.summary)
+        layout.addWidget(self.table, 1)
+        layout.addWidget(hint)
+
+    def load_components(self):
+        self.window.run(lambda: catalog.prime_items(include_sets=False), self.components_ready)
+
+    def components_ready(self, items):
+        self.components = {catalog.item_name(i).lower(): i for i in items}
+        names = [catalog.item_name(i) for i in items]
+        self.item_box.clear()
+        self.item_box.addItems(names)
+        self.item_box.setCurrentIndex(-1)
+        completer = QCompleter(names, self.item_box)
+        completer.setCaseSensitivity(Qt.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchContains)
+        completer.activated.connect(lambda _: self.search())
+        self.item_box.setCompleter(completer)
+
+    def resolve(self, text):
+        """Typed text -> catalogue item: exact name, else the only component containing the text."""
+        wanted = " ".join(text.lower().split())
+        if not wanted:
+            return None
+        if wanted in self.components:
+            return self.components[wanted]
+        matches = [item for name, item in self.components.items() if wanted in name]
+        return matches[0] if len(matches) == 1 else None
+
+    def search(self):
+        item = self.resolve(self.item_box.currentText())
+        if item is None:
+            if self.item_box.currentText().strip():
+                QMessageBox.warning(self, "Relics", "Pick a Prime component from the list. Keep typing until "
+                                    "only one item matches, or choose it from the dropdown.")
+            return
+        name = catalog.item_name(item)
+        self.item_box.setEditText(name)
+
+        def job():
+            return item, relics.relics_for(name), market.average_price(item)
+
+        self.button.setEnabled(False)
+        self.window.run(job, self.show_result, busy=f"Looking up relics for {name} (first time downloads the relic data)...",
+                        always=lambda: self.button.setEnabled(True))
+
+    def show_result(self, result):
+        item, rows, averages = result
+        name = html.escape(catalog.item_name(item))
+        parts = [f"<b>{name}</b>"]
+        if item.get("ducats"):
+            parts.append(f"{item['ducats']} ducats")
+        if averages["day"] is not None:
+            parts.append(f"24h average <b>{averages['day']:g}</b> platinum")
+        if item.get("vaulted"):
+            parts.append("<b>vaulted</b>: not in the normal drop tables")
+        parts.append(f"found in <b>{len(rows)}</b> relic{'s' if len(rows) != 1 else ''}" if rows
+                     else "no relic found in the drop data")
+        self.summary.setText("  ·  ".join(parts))
+
+        self.table.setSortingEnabled(False)
+        self.table.setRowCount(len(rows))
+        for r, row in enumerate(rows):
+            self.table.setItem(r, 0, cell(row["relic"]))
+            self.table.setItem(r, 1, cell(row["era"]))
+            self.table.setItem(r, 2, cell(row["rarity"], color=RARITY_COLOR.get(row["rarity"])))
+            for column, key in ((3, "intact"), (4, "radiant")):
+                number = QTableWidgetItem()
+                number.setData(Qt.DisplayRole, row[key])
+                number.setFlags(number.flags() & ~Qt.ItemIsEditable)
+                number.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                self.table.setItem(r, column, number)
+        self.table.horizontalHeader().setSortIndicator(-1, Qt.AscendingOrder)   # keep best-chance order
+        self.table.setSortingEnabled(True)
+        self.window.status(f"{len(rows)} relics drop {catalog.item_name(item)}.")
 
 
 class QuantityDelegate(QStyledItemDelegate):
@@ -884,10 +1000,12 @@ class MainWindow(QMainWindow):
         self.market_tab = MarketTab(self)
         self.top_tab = TopTab(self)
         self.prime_tab = PrimeTab(self)
+        self.relics_tab = RelicsTab(self)
         self.orders_tab = OrdersTab(self)
         self.tabs.addTab(self.market_tab, "Item orders")
         self.tabs.addTab(self.top_tab, "Top prices")
         self.tabs.addTab(self.prime_tab, "Prime items")
+        self.tabs.addTab(self.relics_tab, "Relics")
         self.tabs.addTab(self.orders_tab, "My orders")
         self.tabs.currentChanged.connect(self.tab_opened)
         self.setCentralWidget(self.tabs)
@@ -900,6 +1018,7 @@ class MainWindow(QMainWindow):
     def items_ready(self, names):
         self.market_tab.set_item_names(names)
         self.orders_tab.load_components()
+        self.relics_tab.load_components()
         self.orders_tab.refresh_orders(quiet=True)
         self.status(f"Ready. {len(names)} tradable items loaded.")
 

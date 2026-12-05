@@ -49,7 +49,7 @@ class Proposal:
 
     @property
     def changed(self):
-        return self.proposed is not None and self.proposed != self.current
+        return self.proposed is not None
 
     @property
     def variant(self):
@@ -176,12 +176,12 @@ def build_plan(token, settings=None, progress=None):
         price = pick_price(prices, wa_price, s)
         if price is None:
             proposal.note = f"Not enough reliable data ({len(prices)} comparable offers)"
-        elif price == proposal.current:
-            proposal.note = "Already at the target price"
         else:
-            proposal.proposed = price
+            proposal.proposed = price      # also when equal to current: every order gets re-sent
             proposal.note = f"Based on {len(prices)} {source}"
-            if proposal.current > 0:
+            if price == proposal.current:
+                proposal.note = f"Already at the target price (will be re-sent). {proposal.note}"
+            elif proposal.current > 0:
                 change = (price - proposal.current) / proposal.current
                 if abs(change) > s.max_change:
                     proposal.flagged = True
